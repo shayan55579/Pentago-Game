@@ -1,6 +1,6 @@
 """Logic tests for the Pentago engine (no pygame needed).
 
-Run with:   python3 tests/test_game.py        (or: python3 -m pytest tests/)
+Run with:   python3 tests/test_game.py
 """
 import os
 import sys
