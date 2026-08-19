@@ -1,69 +1,113 @@
-from .constans import *
+"""AI opponent for Pentago.
+
+Level 0 plays random (but legal) moves.
+Level 1 plays greedy one-ply minimax.
+Level 2 searches two plies with alpha-beta pruning, so it spots its own
+winning moves *and* blocks the opponent's immediate threats.
+
+A "move" is a full Pentago turn: (row, col, block, clockwise).
+"""
 import random
-from .game import Game
-import copy
+
+from .constans import BLACK_P, RED_P, DRAW
+from .game import Game, _W_ROWS, _W_COLS
+
+WIN_SCORE = 10_000_000
+# value of a window containing N of my marbles (and none of the opponent's)
+LINE_VALUES = (0, 1, 10, 100, 1000, 10_000)
+
+
 class AI:
-    def __init__(self, level=0, player=2):
+    def __init__(self, level=2, player=RED_P):
         self.level = level
         self.player = player
+        self.opponent = BLACK_P if player == RED_P else RED_P
 
-    def rnd(self,board):
-        game = Game()
-        empty_sqrs = game.getEmptySquers()
-        idx = random.randrange(0,len(empty_sqrs)-1)
-        
-        return empty_sqrs[idx]
+    # ------------------------------------------------------------------
+    # evaluation
+    # ------------------------------------------------------------------
+    def _evaluate_board(self, game):
+        """Static score of ``game`` from this AI's point of view."""
+        vals = game.grid[_W_ROWS, _W_COLS]              # (32, 5)
+        mine = (vals == self.player).sum(axis=1)
+        theirs = (vals == self.opponent).sum(axis=1)
+        score = 0
+        for n_mine, n_theirs in zip(mine, theirs):
+            if n_theirs == 0:                            # open for me
+                s = LINE_VALUES[n_mine]
+                if s:
+                    score += s
+                    if n_mine == 3:                      # extra weight: one away
+                        score += LINE_VALUES[3]
+            elif n_mine == 0:                            # open for opponent
+                s = LINE_VALUES[n_theirs]
+                if s:
+                    score -= s
+                    if n_theirs == 3:
+                        score -= LINE_VALUES[3]
+        return score
 
-    def minMax(self,board,maximizng):
-        #terminal cases
-        game = Game()
-        case = game.final_state()
-        #player 1 wins
-        if case == 1:
-            return 1, None#eval,move
-        #player 2 wins
-        if case == 2:
-            return -1, None#eval,move
-        #draw
-        if case == 0:
-            return 0, None#eval,move
-        if maximizng:
-            max_eval = -10
-            best_move = None
-            emty_squers = game.getEmptySquers()
-            for (row,col) in emty_squers:
-                temp_board = copy.deepcopy(board)
-                temp_board.mark_squers(row, col, 1)
-                eval = self.minMax(temp_board, False)[0]
-                if eval > max_eval:
-                    max_eval = eval
-                    best_move = (row,col)
+    # ------------------------------------------------------------------
+    # minimax with alpha-beta pruning
+    # ------------------------------------------------------------------
+    def _minimax(self, game, depth, alpha, beta, maximizing):
+        result = game.result()
+        if result != 0:
+            if result == self.player:
+                return WIN_SCORE + depth          # prefer faster wins
+            if result == self.opponent:
+                return -WIN_SCORE - depth
+            return 0                              # draw
+        if depth == 0:
+            return self._evaluate_board(game)
 
-            return max_eval, best_move  
-        elif not maximizng:
-            min_eval = 10
-            best_move = None
-            emty_squers = game.getEmptySquers()
-            for (row,col) in emty_squers:
-                temp_board = copy.deepcopy(board)
-                temp_board.mark_squers(row, col, self.player)
-                eval = self.minMax(temp_board, True)[0]
-                if eval<min_eval:
-                    min_eval = eval
-                    best_move = (row,col)
-
-            return min_eval, best_move  
-
-
-
-    def evaluate(self, main_board):
-        if self.level == 0:
-            #random choice
-            eval = 'ramdom'
-            move = self.rnd(main_board)
+        mover = self.player if maximizing else self.opponent
+        if maximizing:
+            value = -WIN_SCORE * 2
+            for move in game.candidate_moves(mover):
+                child = game.copy()
+                child.apply_move(move, mover)
+                value = max(value, self._minimax(child, depth - 1,
+                                                 alpha, beta, False))
+                alpha = max(alpha, value)
+                if beta <= alpha:
+                    break
+            return value
         else:
-            eval,move = self.minMax(main_board, False)
+            value = WIN_SCORE * 2
+            for move in game.candidate_moves(mover):
+                child = game.copy()
+                child.apply_move(move, mover)
+                value = min(value, self._minimax(child, depth - 1,
+                                                 alpha, beta, True))
+                beta = min(beta, value)
+                if beta <= alpha:
+                    break
+            return value
 
-        print(f'AI has chosen {move} with eval of {eval}')
-        return move #returns tuple (row,col)
-        
+    # ------------------------------------------------------------------
+    # public API
+    # ------------------------------------------------------------------
+    def evaluate(self, game):
+        """Return the best ``(row, col, block, clockwise)`` move for `game`."""
+        moves = game.candidate_moves(self.player)
+        if not moves:
+            return None
+        if self.level <= 0:
+            return random.choice(moves)
+
+        depth = 1 if self.level == 1 else 2
+        best_moves = []
+        best_value = -WIN_SCORE * 2
+        alpha, beta = -WIN_SCORE * 2, WIN_SCORE * 2
+        for move in moves:
+            child = game.copy()
+            child.apply_move(move, self.player)
+            value = self._minimax(child, depth - 1, alpha, beta, False)
+            if value > best_value:
+                best_value = value
+                best_moves = [move]
+            elif value == best_value:
+                best_moves.append(move)
+            alpha = max(alpha, value)
+        return random.choice(best_moves)
